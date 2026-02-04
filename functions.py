@@ -153,7 +153,7 @@ def pruningGraph(inputGraph, graph, traceType, not_selected_BP_graph_intSliced, 
     return pruned_graph
 
 
-def pathPoolFinder(graph, causalityGraph, initialNodes, correspondingTerminalNodes):
+def pathPoolFinder(graph, causalityGraph, initialNodes, correspondingTerminalNodes, not_selected_BP_graph, filtering_based_on_binary_patterns=False):
 
     pathsPool = [[] for x in range(graph.maxInitials+1)]  # = []
     numOfFoundPaths = 0
@@ -228,6 +228,34 @@ def pathPoolFinder(graph, causalityGraph, initialNodes, correspondingTerminalNod
     # for ee in pathsPool:
     #     for eee in ee:
     #         print(eee)
+    # exit()
+
+    if filtering_based_on_binary_patterns:
+        print(not_selected_BP_graph.edges())
+        print(f"Length of the path pool before filtering: {sum(len(i) for i in pathsPool)}")
+        counter = 0
+        for aCategory in pathsPool:
+            for aPath in aCategory:
+                # INSERT_YOUR_CODE
+                # Remove the path if it contains any edge in not_selected_BP_graph
+                remove_path = False
+                # Extract all pairs (i, j) with i < j in the path
+                edges_in_path = []
+                for i in range(len(aPath)):
+                    for j in range(i+1, len(aPath)):
+                        edges_in_path.append((aPath[i], aPath[j]))
+
+                for edge in edges_in_path:
+                    if not_selected_BP_graph.has_edge(*edge):
+                        remove_path = True
+                        break
+                if remove_path:
+                    aCategory.remove(aPath)
+                    continue
+
+            counter += len(aCategory)
+        print(counter)
+        print(f"Length of the path pool after filtering: {sum(len(i) for i in pathsPool)}")
     # exit()
     return pathsPool
     ####################################### Finding paths' pool with graph slicing (Reverse graph check) ### end ###
@@ -426,9 +454,10 @@ def modelrefinement(trace_file, pathPool, selected_paths, initialNodes, terminal
 
     testCounter = 0
     refinedModel = deepcopy(selected_paths) #selected_paths.copy()
-    for i in range(55):
+    for i in range(10):
         for pathClass in pathPool:
             if pathClass:
+                testCounter = 0
                 for path in pathClass:
                     if (maxNotAcceptedIndex in path) and (path not in refinedModel[path[0]]):
                         refinedModel[path[0]].append(path)
@@ -438,10 +467,11 @@ def modelrefinement(trace_file, pathPool, selected_paths, initialNodes, terminal
                         testRes1, testRes2, notAccepted, notUsedPaths = ev.Evaluate()
 
 
-                        print("i =", i,"Initial =", path[0], "Counter =", testCounter, "- First result =", res1, "- Test reslt =", testRes1, "looking for:", maxNotAcceptedIndex, end="\r")
+                        print("i =", i,"Initial =", path[0], "Counter =", testCounter, "- First result =", res1, "- Test reslt =", testRes1, "looking for:", maxNotAcceptedIndex, " "*5, end="\r")
+                        # print(f"i = {i}, Initial = {path[0]}, Counter = {testCounter}, - First result = {res1} - Test reslt = {testRes1} looking for: {maxNotAcceptedIndex}")
                         testCounter += 1
                         if testRes1 > res1:
-                            print("Found =", path)
+                            print("\nFound =", path)
                             selected_paths = []
                             selected_paths = deepcopy(refinedModel) #refinedModel.copy()
                             res1 = testRes1
@@ -454,10 +484,10 @@ def modelrefinement(trace_file, pathPool, selected_paths, initialNodes, terminal
                         else:
                             refinedModel = []
                             refinedModel = deepcopy(selected_paths) #selected_paths.copy()
-                        if testCounter > 10:
+                        if testCounter > 200:
                             break
-        if testCounter > 1:
-            break
+        # if testCounter > 1:
+        #     break
                         # print("path = ", path)
                         # print("Initial node = ", path[0])
                         # exit()
@@ -484,7 +514,7 @@ def modelrefinement(trace_file, pathPool, selected_paths, initialNodes, terminal
     msg = "\nEvaluation phase took: %s secs (Wall clock time)" % timedelta(milliseconds=round(evaluationTime*1000))
     print(msg)
 
-    return res1
+    return res1, selected_paths
 
 
 def minimal_edges_cover_all_nodes(myArray: Dict) -> List[str]:

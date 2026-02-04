@@ -10,6 +10,7 @@ import functions
 from datetime import timedelta
 import numpy as np
 import pickle
+from src.evaluation.newEvaluationMethodOptimized import newEvaluationMethodOptimized
 
 start_time = time.time()
 
@@ -26,6 +27,7 @@ if __name__ == '__main__':
     trace_f = ""
     # interfaceSlicing = True
     interfaceSlicing = False
+    filtering_based_on_binary_patterns = False
 
     # Uncomment corresponding lines to genearte solutions for different traces
     # For gem5 traces
@@ -71,7 +73,7 @@ if __name__ == '__main__':
 
 
     # For synthetic traces
-    # def_f = './traces/synthetic/newLarge.msg'
+    def_f = './traces/synthetic/newLarge.msg'
     # def_f = './traces/synthetic/large.msg'
     # def_f = './traces/synthetic/medium.msg'
     # def_f = './traces/synthetic/small.msg'
@@ -89,7 +91,7 @@ if __name__ == '__main__':
     # large traces
     # trace_f = ['./traces/synthetic/trace-large-5.txt']
     # trace_f = ['./traces/synthetic/trace-large-10.txt']
-    # trace_f = ['./traces/synthetic/trace-large-20.txt']
+    trace_f = ['./traces/synthetic/trace-large-20.txt']
     # trace_f = ['./traces/synthetic/new-trace-large-20.txt']
 
     # trace_f = ['./traces/synthetic/testCode.txt']
@@ -105,9 +107,9 @@ if __name__ == '__main__':
     # def_f   = './traces/fromTCAD/gem5/threads/definition/defThreads-RubelPrintFormat.msg'
     # trace_f = ['./traces/fromTCAD/gem5/threads/architecturalSliced/totalSliced.jbl']
 
-    # def_f   = './traces/fromTCAD/gem5/snoop/definition/defSnoop-RubelPrintFormat.msg'
+    def_f   = './traces/fromTCAD/gem5/snoop/definition/defSnoop-RubelPrintFormat.msg'
     # trace_f = ['./traces/fromTCAD/gem5/snoop/architecturalSliced/totalSliced.jbl']
-    # trace_f = ['./traces/fromTCAD/gem5/snoop/unsliced/unsliced-RubelPrintFormat.jbl']
+    trace_f = ['./traces/fromTCAD/gem5/snoop/unsliced/unsliced-RubelPrintFormat.jbl']
     # trace_f = ['buggy-trace.txt']
 
     # def_f   = './traces/fromTCAD/gem5/threads/definition/defThreads-RubelPrintFormat.msg'
@@ -145,6 +147,7 @@ if __name__ == '__main__':
     else:
         ####################### For Large20
         graph.window = False
+    # graph.window = True
     graph.window_size = 50
 
     if (graph.window and (graph.window <= 0)):
@@ -252,7 +255,7 @@ if __name__ == '__main__':
 
     # print("Starting nodes = ", graph.myInitialNodes)
     # print("Ending nodes = ",   graph.myTerminalNodes, "\n")
-    all_paths_sorted = functions.pathPoolFinder(graph, pruned_graph, graph.myInitialNodes, graph.finalCorrespondingTerminalArray)
+    all_paths_sorted = functions.pathPoolFinder(graph, pruned_graph, graph.myInitialNodes, graph.finalCorrespondingTerminalArray, not_selected_BP_graph, filtering_based_on_binary_patterns)
     
     selected_paths   = functions.modelSelector(all_paths_sorted, graph)
 
@@ -278,7 +281,7 @@ if __name__ == '__main__':
     msg = "\nTrace reading and proc, and also finding all paths from initial to terminal messages took: %s secs (Wall clock time)" % timedelta(milliseconds=round(elapsed_time*1000))
     print(msg)
 
-    res1 = functions.modelrefinement("reducedTrace.txt", all_paths_sorted, selected_paths, graph.myInitialNodes, graph.myTerminalNodes, preFound=specialCounter)
+    res1, selected_paths = functions.modelrefinement("reducedTrace.txt", all_paths_sorted, selected_paths, graph.myInitialNodes, graph.myTerminalNodes, preFound=specialCounter)
     # res1 = functions.modelrefinement(trace_f[0], all_paths_sorted, selected_paths, graph.myInitialNodes, graph.myTerminalNodes, preFound=0)
 
     print ("\nAcceptance Ratio = ", res1)
@@ -286,6 +289,66 @@ if __name__ == '__main__':
     
     msg = "\nIn Total it took: %s secs (Wall clock time)" % timedelta(milliseconds=round(elapsed_time*1000))
     print(msg)
+
+    # Go over every path in the model, remove it, and check if acceptance ratio drops.
+    # If AR drops, keep the path; if not, remove the path from the model.
+
+    from copy import deepcopy
+
+    trace_file = "reducedTrace.txt"
+    initialNodes = graph.myInitialNodes
+    terminalNodes = graph.myTerminalNodes
+    resultFileName = "test.txt"
+    preFound = specialCounter
+
+    def get_acc_ratio(refinedModel):
+        ev = newEvaluationMethodOptimized(
+            trace_file, refinedModel, initialNodes, terminalNodes, resultFileName, preFound
+        )
+        res1, _, _, _ = ev.Evaluate()
+        return res1
+
+
+    # Work on a copy so original selection isn't changed
+    pruned_selected_paths = deepcopy(selected_paths)
+    orig_acc_ratio = get_acc_ratio(pruned_selected_paths)
+    print(f"Original acceptance ratio before pruning: {orig_acc_ratio}")
+
+    pruned = 0
+    considered = 0
+    for i in range(len(pruned_selected_paths)):
+        idx = 0
+        # Iterate with manual index because we may delete items
+        while idx < len(pruned_selected_paths[i]):
+            considered += 1
+            temp_selected_paths = deepcopy(pruned_selected_paths)
+            removed_path = temp_selected_paths[i][idx]
+            del temp_selected_paths[i][idx]
+            acc_ratio_after = get_acc_ratio(temp_selected_paths)
+            if acc_ratio_after < orig_acc_ratio:
+                idx += 1
+            else:
+                # print(f"Pruned path from class {i}: {removed_path}")
+                del pruned_selected_paths[i][idx]
+                pruned += 1
+                # idx not incremented; next path shifts into position
+
+    print(f"Pruning complete. {pruned} paths removed out of {considered} considered.")
+    # print("Model after pruning:")
+    # for i, pl in enumerate(pruned_selected_paths):
+    #     for p in pl:
+    #         print(f"{i}: {p}")
+
+    final_acc_ratio = get_acc_ratio(pruned_selected_paths)
+    print(f"Final Acceptance Ratio after pruning = {final_acc_ratio}")
+
+    finalModelSize = 0
+    for apath in pruned_selected_paths:
+        if apath:
+            print(apath)
+            finalModelSize += len(apath)
+    print("Final Model Size =", finalModelSize)
+
     # print(selected_paths)
 
     # totalNotAccepted = 0
